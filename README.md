@@ -37,13 +37,17 @@ flowchart LR
 > **Warning: Demo scope**
 > This example uses public networking and is intended for demonstration purposes only. Review [Important Considerations for Production Environment](#important-considerations-for-production-environment) before adapting it. The guidance is based on personal experience; for official support, use [Microsoft Sales and Support](https://support.microsoft.com/contactus?ContactUsExperienceEntryPointAssetId=S.HP.SMC-HOME).
 
+> **Warning: Historical sample**
+> The function logs extracted document text and Cosmos DB responses, catches processing and write failures without reliably reporting failure to the trigger, and generates a new ID on each execution. Do not use sensitive documents or rely on retries and duplicate prevention without remediating and testing the code. It also attempts to create a Cosmos DB database and container using a data-plane identity; provision those resources separately and grant only the needed data-plane permissions. The Terraform template and function must be reviewed and tested together before deployment.
+>
+> The sample uses the older `azure-ai-formrecognizer` SDK. For new development, review the [Document Intelligence v4 SDK guidance](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/versioning/sdk-overview-v4-0?view=doc-intel-4.0.0); migration requires code changes.
+
 <details markdown="1">
 <summary><b>List of References</b> (Click to expand)</summary>
 
 - [Power Apps pricing](https://www.microsoft.com/en-us/power-platform/products/power-apps/)
-- [Create a Fabric data agent (preview)](https://learn.microsoft.com/en-us/fabric/data-science/how-to-create-data-agent) `enables users to interact with data stored in lakehouses, warehouses, Power BI semantic models, and KQL databases using natural language queries`. Key prerequisites include having a paid Fabric capacity, enabling specific tenant settings, and ensuring data sources are accessible.
-  - To create a data agent, users navigate to their workspace, select the data agent option, and configure it by adding `up to five data sources`. Users can ask questions in plain English, and the system translates these into structured queries (SQL, DAX, KQL) to retrieve data. The document outlines the process for creating, configuring, and sharing the data agent, including providing instructions and example queries to enhance performance.
-  - The data agent operates under the user’s Microsoft Entra ID permissions, ensuring secure access to data. `It does not support complex reasoning or advanced analytics, focusing instead on retrieving structured data based on user queries`. Users can publish their data agent for colleagues to use after testing its performance. We can extend this with [Extend your agent with Model Context Protocol](https://learn.microsoft.com/en-us/microsoft-copilot-studio/agent-extend-action-mcp) allows users to connect to existing knowledge servers and data sources, providing access to resources, tools, and predefined prompts for specific tasks.
+- [Fabric data agent](https://learn.microsoft.com/en-us/fabric/data-science/concept-data-agent) is generally available and lets users ask natural-language questions about supported Fabric data. It requires a paid F2 or higher Fabric capacity or qualifying P1 or higher capacity, appropriate tenant settings, and access to the data sources. Review the current documentation for supported sources, limitations, and integration availability.
+  - Users can configure instructions and examples, test responses, and publish the agent. Queries respect the requesting user's permissions. See also [Model Context Protocol in Copilot Studio](https://learn.microsoft.com/en-us/microsoft-copilot-studio/agent-extend-action-mcp).
 
       <img width="1898" height="995" alt="image" src="https://github.com/user-attachments/assets/3845e948-71be-4ce2-9eb6-94e52e51acde" />
 
@@ -135,14 +139,8 @@ flowchart LR
   <img src="https://github.com/user-attachments/assets/f9096521-65a7-42f1-a641-953ec5a5c8f2" alt="Centered Image" style="border: 2px solid #4CAF50; border-radius: 5px; padding: 5px;"/>
 </div>
 
-> **Note: Event Grid system topics**
-> Azure automatically creates and manages a system topic when a supported resource, such as a Storage Account or Key Vault, emits events. You only configure the event subscription.
->
-> - It emits predefined event types such as `Microsoft.Storage.BlobCreated`.
-> - You can attach handlers such as Azure Functions, Logic Apps, and webhooks.
-> - It supports serverless, event-driven processing without a separately managed topic.
->
-> For example, subscribe an Azure Function to `BlobCreated` on a Storage Account. When a blob is uploaded, Event Grid routes the event to the function.
+> **Note: Blob trigger and Event Grid**
+> This sample's blob trigger does not specify an Event Grid source. Azure Functions supports polling-based and event-based blob triggers; the event-based implementation requires configuration and is the only implementation supported by Flex Consumption. See [Blob storage trigger implementations](https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-storage-blob-trigger).
 
 <div align="center">
   <img src="https://github.com/user-attachments/assets/4371c3f7-9a77-4e41-8f80-714333c1a1c3" alt="Centered Image" style="border: 2px solid #4CAF50; border-radius: 5px; padding: 5px;"/>
@@ -231,6 +229,7 @@ flowchart LR
 ## Function App Hosting Options 
 
 > In the context of Azure Function Apps, a `hosting option refers to the plan you choose to run your function app`. This choice affects how your function app is scaled, the resources available to each function app instance, and the support for advanced functionalities like virtual network connectivity and container support.
+> Check the current [hosting comparison](https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale) for regional availability, limits, and retirement dates. Legacy Consumption does not support outbound VNet integration; new serverless applications should consider Flex Consumption.
 
 > **Tip: Hosting option terms**
 > - `Scale to Zero`: Whether the service can automatically scale to zero instances while idle.
@@ -261,7 +260,7 @@ flowchart LR
 |--------|-------------|
 | **Scale to Zero** | `Yes` |
 | **Scale Behavior** | `Event-driven` |
-| **Virtual Networking** | `Optional` |
+| **Virtual Networking** | `No outbound VNet integration` |
 | **Dedicated Compute & Reserved Cold Start** | `No` |
 | **Max Scale Out (Instances)** | `200` |
 | **Example AI Use Cases** | `Lightweight AI APIs`, `scheduled AI tasks`, `low-traffic AI event processing`. Great for sentiment analysis, simple image recognition, and batch ML tasks. |
@@ -301,7 +300,7 @@ flowchart LR
 
 | Feature | Description |
 |--------|-------------|
-| **Scale to Zero** | `No` |
+| **Scale to Zero** | `Yes, when minimum replicas are zero` |
 | **Scale Behavior** | `Containerized microservices environment` |
 | **Virtual Networking** | `Yes` |
 | **Dedicated Compute & Reserved Cold Start** | `Yes` |
@@ -312,21 +311,18 @@ flowchart LR
 
 ## Function App: Configure/Validate the Environment variables
 
-> **Note: Managed identity and RBAC**
-> This example uses a system-assigned managed identity for role-based access control (RBAC).
+> **Note: Authentication and RBAC**
+> The sample uses `DefaultAzureCredential` for Cosmos DB, but uses keys for Document Intelligence and a Storage connection string for the blob trigger. Cosmos DB management roles and data-plane roles are separate; provision databases and containers through the control plane and grant the Function App only the [data-plane permissions](https://learn.microsoft.com/en-us/azure/cosmos-db/nosql/security/how-to-grant-data-plane-role-based-access) it requires.
 
 - Under `Settings`, go to `Environment variables`. And `+ Add` the following variables:
 
   - `COSMOS_DB_ENDPOINT`: Your Cosmos DB account endpoint 🡢 `Review the existence of this, if not create it`
-  - `COSMOS_DB_KEY`: Your Cosmos DB account key 🡢 `Review the existence of this, if not create it`
-  - `COSMOS_DB_CONNECTION_STRING`: Your Cosmos DB connection string 🡢 `Review the existence of this, if not create it`
   - `invoicecontosostorage_STORAGE`: Your Storage Account connection string 🡢 `Review the existence of this, if not create it`
   - `FORM_RECOGNIZER_ENDPOINT`: For example: `https://<your-form-recognizer-endpoint>.cognitiveservices.azure.com/` 🡢 `Review the existence of this, if not create it`
   - `FORM_RECOGNIZER_KEY`: Your Documment Intelligence Key (Form Recognizer). 🡢
   - `FUNCTIONS_EXTENSION_VERSION`: `~4` 🡢 `Review the existence of this, if not create it`
   - `WEBSITE_RUN_FROM_PACKAGE`: `1` 🡢 `Review the existence of this, if not create it`
   - `FUNCTIONS_WORKER_RUNTIME`: `python` 🡢 `Review the existence of this, if not create it`
-  - `FUNCTIONS_NODE_BLOCK_ON_ENTRY_POINT_ERROR`: `true` (This setting ensures that all entry point errors are visible in your application insights logs). 🡢 `Review the existence of this, if not create it`
 
       <img width="550" alt="image" src="https://github.com/user-attachments/assets/31d813e7-38ba-46ff-9e4b-d091ae02706a">
 
@@ -411,8 +407,7 @@ flowchart LR
     > 6. **Extract Layout Data**: Parses and structures the layout data from the analysis result.  
     >    - Extracts lines, tables, and selection marks from each page.  
     >    - Logs styles (e.g., handwritten content) and organizes data into a structured dictionary.
-    > 7. **Save Data to Cosmos DB**: Saves the structured layout data to Cosmos DB.  
-    >    - Ensures the database (`ContosoDBDocIntellig`) and container (`Layouts`) exist or creates them.  
+    > 7. **Save Data to Cosmos DB**: The historical code attempts to create the database (`ContosoDBDocIntellig`) and container (`Layouts`) using its data-plane identity, then save data. Resource creation must be moved to a separately authorized deployment step.
     >    - Inserts or updates the layout data using `upsert_item`.
     > 8. **Logging (Process and Errors)**: Logs each step of the process, including success messages and detailed error handling for debugging and monitoring.
 
@@ -428,7 +423,7 @@ flowchart LR
     | --- | --- |
     | <img width="550" alt="image" src="https://github.com/user-attachments/assets/239516e0-a4b7-4e38-8c2b-9be12ebb00de"> | <img width="550" alt="image" src="https://github.com/user-attachments/assets/91bd6bd8-ec21-4e1a-ae86-df577d37bcbb">| 
 
-  - Since this function has already been tested, you can deploy your code to the function app in your subscription. If you want to test, you can use run your function locally for testing.
+  - After addressing the historical sample warning, test the function locally and in a nonproduction Azure environment before deploying it. The following screenshots illustrate the deployment flow.
     - Click on the `Azure` icon.
     - Under `workspace`, click on the `Function App` icon.
     - Click on `Deploy to Azure`.
@@ -449,14 +444,14 @@ flowchart LR
 > Review the complete [Function App source code](https://github.com/Cloud2BR-MSFTLearningHub/PDFs-Layouts-Processing-Fapp-DocIntelligence/tree/main/src).
 
 > **Note: Role assignments**
-> Ensure all required roles are assigned to the Function App. This example uses its system-assigned identity to facilitate role assignment.
+> Assign only the required roles to the Function App identity after separating resource provisioning from data access. The existing Terraform grants broad management roles and should be reviewed before use.
 
 ## Test the solution
 
 > **Warning: Upload permissions**
 > The user or system identity that uploads PDFs needs the required Blob Storage permissions. In Azure portal, open **Access Control (IAM)**, select **Add role assignment**, and assign **Storage Blob Data Contributor** to the user or system identity.
 
-> Upload sample PDF invoices to the Blob container and verify that data is correctly ingested and stored in Cosmos DB.
+> After remediating the sample, upload synthetic PDFs to the Blob container and verify successful ingestion, error handling, retries, and duplicate behavior in Cosmos DB.
 
 - Click on `Upload`, then select `Browse for files` and choose your PDF invoices to be stored in the blob container, which will trigger the function app to parse them.
 
